@@ -253,7 +253,7 @@ def run_job(folder, protocol, key):
 
 
 def source_manifest():
-    paths = [ROOT / "study3.py", *sorted((ROOT / "cpp/src").glob("*.cpp")),
+    paths = [ROOT / "publication_tools/study3.py", *sorted((ROOT / "cpp/src").glob("*.cpp")),
              *sorted((ROOT / "cpp/include/cpso").glob("*.h*")),
              ROOT / "cpp/src/optimizer_internal.hpp"]
     return {str(path.relative_to(ROOT)): sha(path) for path in paths} | {

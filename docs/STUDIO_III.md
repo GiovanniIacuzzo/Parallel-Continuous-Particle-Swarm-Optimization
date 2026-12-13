@@ -1,20 +1,19 @@
 # Campagna comparativa CPSO per il paper
 
-Estrarre lo ZIP nella radice del repository, sopra la patch con ricerca locale e restart. Ricompilare la libreria nativa e usare lo stesso ambiente Python per tutte le suite.
+Dalla radice del progetto attivare il terminale arm64 e installare le dipendenze aggiuntive per le suite esterne.
 
 ```bash
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m pip install -r requirements-benchmarks-coco.txt
 python -m pip install 'setuptools>=65,<81' 'Cython>=3,<4' wheel
-python -m pip install -r requirements-benchmarks-cec2013.txt
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel 4
-python study3_competition.py paper --profile smoke
-python study3_competition.py paper
+python -m pip install wheel
+python -m pip install --no-build-isolation -r requirements-benchmarks-cec2013.txt
+python cpso.py pso smoke --suite inverse native bbob cec
+python cpso.py pso paper
 ```
 
-Se `CPSO_SERIAL_LIBRARY` è impostata, deve puntare alla libreria appena compilata. Il comando principale esegue le suite in sequenza. Per riprendere un'esecuzione interrotta, rilanciare lo stesso comando con la stessa build. Ogni replica completata viene riusata. `--paper-suite inverse bbob` permette di eseguire solo una parte della campagna, con lo stesso protocollo e nella stessa directory.
+Il comando principale esegue le suite in sequenza. Per riprendere un'esecuzione interrotta, rilanciare lo stesso comando con la stessa build. Ogni replica completata viene riusata. `--suite inverse bbob` permette di eseguire solo una parte della campagna, con lo stesso protocollo e nella stessa directory.
 
 ## Disegno sperimentale
 
@@ -31,7 +30,7 @@ Il CPSO usa un'unica configurazione a passo 1 e topologia Random-8, con ricerca 
 
 ## Risultati da archiviare
 
-I risultati completi vanno in `results/study3_paper_main/`, con una sottocartella per suite. Ogni suite produce `protocol.json`, `complete.json`, `analysis/`, `figures/` con PDF vettoriali e `runs/` con le tracce. Per il paper, usare:
+I risultati completi vanno in `results/pso/paper/`, con una sottocartella per suite. Ogni suite produce `protocol.json`, `complete.json`, `analysis/`, `figures/` con PDF vettoriali e `runs/` con le tracce. Per il paper, usare:
 
 - `leaderboard.csv` e `outcome_counts.csv` per rango medio ed esiti per funzione contro la migliore baseline.
 - `outcomes_by_function.csv` e `scores_by_dimension.csv` per il dettaglio del confronto.

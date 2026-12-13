@@ -77,6 +77,7 @@ struct Config {
     // scale-free: 2*m preferential-attachment degree parameter.
     std::size_t topology_degree{4};
     double topology_rewiring_probability{0.15};
+    bool fuse_evaluation{false}; // Study II only, synchronous particle pool
 };
 
 struct IslandConfig {
@@ -112,6 +113,7 @@ struct Result {
     // Sum of per-task compute times; can exceed elapsed wall time under concurrency.
     double propagation_worker_seconds{};
     double evaluation_worker_seconds{};
+    double fused_seconds{};
     double migration_seconds{};
     double async_update_wall_seconds{};
     std::uint64_t migrations_performed{};

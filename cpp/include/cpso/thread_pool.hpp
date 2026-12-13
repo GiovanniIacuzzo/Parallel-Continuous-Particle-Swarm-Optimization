@@ -1,5 +1,9 @@
 #pragma once
 
+#if defined(__linux__) && defined(CPSO_STUDY2)
+#include <pthread.h>
+#include <sched.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -34,6 +38,22 @@ public:
         try {
             for (std::size_t i = 0; i < worker_count; ++i) {
                 workers_.emplace_back([this] { worker_loop(); });
+#if defined(__linux__) && defined(CPSO_STUDY2)
+                if (std::getenv("CPSO_BIND")) {
+                    cpu_set_t allowed, single;
+                    if (sched_getaffinity(0, sizeof(allowed), &allowed))
+                        throw std::runtime_error("Cannot read CPU affinity");
+                    std::size_t index = 0;
+                    int cpu = 0;
+                    for (; cpu < CPU_SETSIZE; ++cpu)
+                        if (CPU_ISSET(cpu, &allowed) && index++ == i) break;
+                    if (cpu == CPU_SETSIZE) throw std::runtime_error("Insufficient CPUs");
+                    CPU_ZERO(&single);
+                    CPU_SET(cpu, &single);
+                    if (pthread_setaffinity_np(workers_.back().native_handle(), sizeof(single), &single))
+                        throw std::runtime_error("Cannot bind worker");
+                }
+#endif
             }
         } catch (...) {
             {
@@ -100,8 +120,19 @@ public:
 
         std::vector<std::future<void>> completions;
         completions.reserve(task_count);
+#ifdef CPSO_STUDY2
+        const bool fixed = std::getenv("CPSO_STATIC") != nullptr;
+#else
+        constexpr bool fixed = false;
+#endif
         for (std::size_t task = 0; task < task_count; ++task) {
-            completions.emplace_back(submit([shared_function, &next_index, count, chunk_size] {
+            completions.emplace_back(submit([shared_function, &next_index, count, chunk_size, task, task_count, fixed] {
+                if (fixed) {
+                    const auto end = count * (task + 1U) / task_count;
+                    for (auto i = count * task / task_count; i < end; ++i)
+                        (*shared_function)(i);
+                    return;
+                }
                 while (true) {
                     const std::size_t first = next_index.fetch_add(chunk_size, std::memory_order_relaxed);
                     if (first >= count) {

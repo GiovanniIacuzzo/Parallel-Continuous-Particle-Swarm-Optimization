@@ -59,7 +59,7 @@ def freeze(path, value):
 
 def provenance():
     lib = Path(_load_library()._name)
-    paths = sorted((ROOT/'publication_tools').glob('*.py')) + [ROOT/'publication.py',ROOT/'study.py']
+    paths = sorted((ROOT/'publication_tools').glob('*.py'))
     paths += sorted((ROOT/'python/cpso_serial').rglob('*.py'))
     paths += [ROOT/'experiments/06_dt_sensitivity/run_dt_sensitivity.py',
               ROOT/'experiments/04_architectures/run_publication_scaling.py',

@@ -15,7 +15,7 @@ from publication_tools.design import protocol
 from publication_tools.parallel import methods,choose
 from publication_tools.sensitivity import driver
 from publication_tools.external import TARGETS
-from publication import verify_protected
+from publication_tools.publication import verify_protected
 
 
 def test_holm_and_zero_effects():

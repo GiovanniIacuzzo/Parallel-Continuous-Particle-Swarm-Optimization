@@ -13,6 +13,14 @@
 namespace cpso {
 using namespace detail;
 namespace {
+// Timing builds omit per-particle clock reads, retaining phase wall times.
+inline auto task_clock() {
+#ifdef CPSO_LIGHT_TIMING
+    return Clock::time_point{};
+#else
+    return Clock::now();
+#endif
+}
 struct EvaluationTimings {
     double wall_seconds{};
     double worker_seconds{};
@@ -144,9 +152,9 @@ void evaluate_serial_batch(
     EvaluationTimings& timings) {
     const auto wall_start = Clock::now();
     for (std::size_t i = 0; i < positions.size(); ++i) {
-        const auto task_start = Clock::now();
+        const auto task_start = task_clock();
         values[i] = checked_evaluate(objective, positions[i]);
-        timings.worker_seconds += std::chrono::duration<double>(Clock::now() - task_start).count();
+        timings.worker_seconds += std::chrono::duration<double>(task_clock() - task_start).count();
     }
     timings.wall_seconds += std::chrono::duration<double>(Clock::now() - wall_start).count();
 }
@@ -160,9 +168,9 @@ void evaluate_parallel_batch(
     const auto wall_start = Clock::now();
     std::vector<double> task_seconds(positions.size(), 0.0);
     pool.parallel_for(positions.size(), [&](const std::size_t i) {
-        const auto task_start = Clock::now();
+        const auto task_start = task_clock();
         values[i] = checked_evaluate(objective, positions[i]);
-        task_seconds[i] = std::chrono::duration<double>(Clock::now() - task_start).count();
+        task_seconds[i] = std::chrono::duration<double>(task_clock() - task_start).count();
     });
     timings.wall_seconds += std::chrono::duration<double>(Clock::now() - wall_start).count();
     for (const double seconds : task_seconds) {
@@ -182,6 +190,9 @@ template <typename BatchEvaluator>
         throw std::invalid_argument("Objective function must be callable");
     }
 
+    const bool fused = config.fuse_evaluation;
+    if (fused && (!particle_pool || config.study))
+        throw std::invalid_argument("Fusion requires plain particle-parallel CPSO");
     auto* study = config.study;
     const auto start = study == nullptr ? Clock::now() : study->start;
     const auto elapsed = [&] {
@@ -343,7 +354,7 @@ template <typename BatchEvaluator>
         const auto propagation_start = Clock::now();
         const auto propagate_one = [&](const std::size_t slot) {
             const std::size_t i = first_particle + slot;
-            const auto task_start = Clock::now();
+            const auto task_start = task_clock();
             const std::vector<double>& attractor = config.topology == TopologyKind::GlobalBest
                 ? global_best_snapshot : local_snapshot[i];
             const auto trial = refinement ? refinement->trials[slot] : RefinementTrial{};
@@ -382,22 +393,37 @@ template <typename BatchEvaluator>
                     pending_positions[slot], pending_velocities[slot]);
             }
             propagation_task_seconds[slot] =
-                std::chrono::duration<double>(Clock::now() - task_start).count();
+                std::chrono::duration<double>(task_clock() - task_start).count();
         };
-        if (particle_pool != nullptr) {
-            particle_pool->parallel_for(update_batch_size, propagate_one);
-        } else {
-            for (std::size_t slot = 0; slot < update_batch_size; ++slot) {
+        if (fused) {
+            // Frozen leaders, disjoint outputs. Commit only after the join.
+            particle_pool->parallel_for(update_batch_size, [&](std::size_t slot) {
                 propagate_one(slot);
+                const auto t = task_clock();
+                pending_values[slot] = checked_evaluate(objective, pending_positions[slot]);
+                propagation_task_seconds[slot] =
+                    std::chrono::duration<double>(task_clock() - t).count();
+            });
+            result.fused_seconds += std::chrono::duration<double>(
+                Clock::now() - propagation_start).count();
+            for (double t : propagation_task_seconds) evaluation_timings.worker_seconds += t;
+            result.function_evaluations += update_batch_size;
+        } else {
+            if (particle_pool != nullptr) {
+                particle_pool->parallel_for(update_batch_size, propagate_one);
+            } else {
+                for (std::size_t slot = 0; slot < update_batch_size; ++slot) {
+                    propagate_one(slot);
+                }
             }
-        }
-        result.propagation_seconds +=
-            std::chrono::duration<double>(Clock::now() - propagation_start).count();
-        for (const double seconds : propagation_task_seconds) {
-            result.propagation_worker_seconds += seconds;
-        }
+            result.propagation_seconds +=
+                std::chrono::duration<double>(Clock::now() - propagation_start).count();
+            for (const double seconds : propagation_task_seconds) {
+                result.propagation_worker_seconds += seconds;
+            }
 
-        if (!accept_batch()) break;
+            if (!accept_batch()) break;
+        }
         const double previous_best = result.best_value;
         if (refinement && study->local_search) {
             refinement->finish_local(config, pending_positions, pending_values,

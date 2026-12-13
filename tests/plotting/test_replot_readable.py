@@ -16,7 +16,7 @@ import pandas as pd
 
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT))
-import replot_readable as plotting
+from plot_results.legacy import replot_readable as plotting
 
 METHODS=[m for _,group in plotting.FAMILIES for m in group]
 PRIMARY='CPSO selected framework'

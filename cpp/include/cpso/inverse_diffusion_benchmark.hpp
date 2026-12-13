@@ -8,6 +8,7 @@
 // This is a controlled computational-cost example, NOT a standardized BBOB
 // objective nor evidence from real measurements.
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -28,7 +29,14 @@ namespace cpso {
             "inverse_diffusion work_iterations must be a multiple of 4 in [16,100000]");
     }
     const std::size_t d = parameters.size();
+#ifdef CPSO_STUDY2
+    // Identical workspace policy for serial and every parallel backend.
+    thread_local std::vector<double> source, u, k1, k2, k3, k4, tmp;
+    for (auto* a : {&source, &u, &k1, &k2, &k3, &k4, &tmp}) a->resize(d);
+    std::fill(u.begin(), u.end(), 0.0);
+#else
     std::vector<double> source(d), u(d, 0.0), k1(d), k2(d), k3(d), k4(d), tmp(d);
+#endif
     double regularizer = 0.0;
     for (std::size_t j = 0; j < d; ++j) {
         if (!std::isfinite(parameters[j])) {
