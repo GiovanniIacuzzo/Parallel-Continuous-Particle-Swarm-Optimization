@@ -3,9 +3,9 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cpso_serial import CpsoConfig
-from cpso_serial.native import native_batch_evaluator, run_synchronous_study
-from cpso_serial.pso_baselines import PSOConfig, available_pso_methods, minimize_pso
+from python.core import CpsoConfig
+from python.core.native import native_batch_evaluator, run_synchronous_study
+from python.core.pso_baselines import PSOConfig, available_pso_methods, minimize_pso
 
 
 def sphere(point):
@@ -111,7 +111,7 @@ def test_partial_updates_preserve_inactive_state_and_consume_exact_fe():
 
 
 def test_native_transform_shares_the_feasible_minimizer_across_paired_variants():
-    from publication_tools.study3_transforms import native_instance
+    from python.study3.study3_transforms import native_instance
 
     shifted, optimum = native_instance("rosenbrock", 20, "shifted", 101)
     rotated, rotated_optimum = native_instance("rosenbrock", 20, "rotated", 101)

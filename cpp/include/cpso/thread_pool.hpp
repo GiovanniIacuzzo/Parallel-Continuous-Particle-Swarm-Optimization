@@ -23,7 +23,16 @@
 #include <utility>
 #include <vector>
 
+#include <chrono>
 namespace cpso {
+#ifdef CPSO_WORKER_STATS
+struct alignas(64) Activity {
+    double busy = 0, window = 0;
+    std::size_t items = 0;
+};
+inline std::vector<Activity> activity;
+inline thread_local std::size_t worker_id;
+#endif
 
 // Small persistent CPU thread pool. parallel_for schedules a bounded number
 // of worker tasks; each task claims indices dynamically from an atomic counter.
@@ -35,9 +44,19 @@ public:
             throw std::invalid_argument("ThreadPool requires at least one worker");
         }
         workers_.reserve(worker_count);
+#ifdef CPSO_WORKER_STATS
+        activity.assign(worker_count, {});
+#endif
         try {
             for (std::size_t i = 0; i < worker_count; ++i) {
-                workers_.emplace_back([this] { worker_loop(); });
+                workers_.emplace_back([this,i] {
+#ifdef CPSO_WORKER_STATS
+                    worker_id = i;
+#else
+                    (void)i;
+#endif
+                    worker_loop();
+                });
 #if defined(__linux__) && defined(CPSO_STUDY2)
                 if (std::getenv("CPSO_BIND")) {
                     cpu_set_t allowed, single;
@@ -96,6 +115,9 @@ public:
             return;
         }
 
+#ifdef CPSO_WORKER_STATS
+        auto phase = std::chrono::steady_clock::now();
+#endif
         const std::size_t task_count = std::min(workers_.size(), count);
         // Default: original one-particle dynamic dispatch. Set
         // CPSO_THREADPOOL_CHUNK=4/8/16 to claim adjacent particles per atomically
@@ -127,10 +149,21 @@ public:
 #endif
         for (std::size_t task = 0; task < task_count; ++task) {
             completions.emplace_back(submit([shared_function, &next_index, count, chunk_size, task, task_count, fixed] {
+                auto apply = [&](std::size_t index) {
+#ifdef CPSO_WORKER_STATS
+                    auto begin = std::chrono::steady_clock::now();
+#endif
+                    (*shared_function)(index);
+#ifdef CPSO_WORKER_STATS
+                    auto& a = activity[worker_id];
+                    a.busy += std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count();
+                    ++a.items;
+#endif
+                };
                 if (fixed) {
                     const auto end = count * (task + 1U) / task_count;
                     for (auto i = count * task / task_count; i < end; ++i)
-                        (*shared_function)(i);
+                        apply(i);
                     return;
                 }
                 while (true) {
@@ -140,7 +173,7 @@ public:
                     }
                     const std::size_t length = std::min(chunk_size, count - first);
                     for (std::size_t offset = 0U; offset < length; ++offset) {
-                        (*shared_function)(first + offset);
+                        apply(first + offset);
                     }
                 }
             }));
@@ -158,6 +191,10 @@ public:
                 }
             }
         }
+#ifdef CPSO_WORKER_STATS
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-phase).count();
+        for (auto& a : activity) a.window += seconds;
+#endif
         if (first_exception) {
             std::rethrow_exception(first_exception);
         }

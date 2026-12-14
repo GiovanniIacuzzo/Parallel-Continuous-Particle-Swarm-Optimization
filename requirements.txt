@@ -1,7 +1,8 @@
-# Optional analysis and test environment. The ctypes wrapper itself uses stdlib only.
+# Dependencies for the CLI and the local regression suite.
 numpy>=1.23
 pandas>=2.0
 matplotlib>=3.7
 scipy>=1.10
 psutil>=5.9
 pytest>=7.0
+cmake>=3.20

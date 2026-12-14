@@ -1,95 +1,130 @@
-"""One front door for the three CPSO campaigns."""
+"""Single entry point for the three experiments."""
 import argparse
+import fcntl
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parent
-PY = sys.executable
+ROOT=Path(__file__).resolve().parent
+os.chdir(ROOT)
+for v in ('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS','VECLIB_MAXIMUM_THREADS','NUMEXPR_NUM_THREADS'):
+    os.environ[v]='1'
+for v in ('CPSO_BIND','CPSO_STATIC','CPSO_THREADPOOL_CHUNK','CPSO_SERIAL_LIBRARY'):
+    os.environ.pop(v,None)
 
 
-def run(*cmd):
-    print('+', *cmd, flush=True)
-    subprocess.run(cmd, check=True, cwd=ROOT)
+def run(*args):
+    subprocess.run(list(map(str,args)),check=True)
 
 
-def build(parallel):
-    sources = [*Path('cpp/src').glob('*.*'), *Path('cpp/include/cpso').glob('*.*')]
-    if parallel:
-        sources.extend(Path('study2').glob('*.cpp'))
-        sources.append(Path('study2/build.sh'))
-        targets = [Path('build')/name for name in ('scaling','profile','convergence')]
-    else:
-        sources.append(Path('CMakeLists.txt'))
-        suffix = 'dylib' if sys.platform == 'darwin' else 'so'
-        targets = [Path('build/lib/libcpso_serial.'+suffix)]
-        os.environ['CPSO_SERIAL_LIBRARY'] = str(targets[0].resolve())
-    latest = max(p.stat().st_mtime for p in sources)
-    if all(t.exists() and t.stat().st_mtime >= latest for t in targets):
-        return
-    if parallel:
-        run('bash','study2/build.sh')
-    else:
-        run('cmake','-S','.','-B','build','-DCMAKE_BUILD_TYPE=Release')
-        run('cmake','--build','build','--parallel','4','--target','cpso_serial')
+def module(name,*args):
+    run(sys.executable,'-m','python.'+name,*args)
+
+
+def build():
+    run('cmake','-S','.','-B','build','-DCMAKE_BUILD_TYPE=Release')
+    run('cmake','--build','build','--parallel','4')
+
+
+def dt(profile):
+    from python.core.common import freeze,read,prepare
+    from python.study1.design import protocol
+    from python.study1.sensitivity import run as phase
+    root=Path('results/dt')/profile
+    design=protocol(profile)
+    prepare(root,design)
+    for key in ('selection','holdout'):
+        phase(root,design,key)
+    for stage in ('screen','ablation'):
+        module('study1.adaptation',stage,'--profile','smoke' if profile=='smoke' else 'pilot',
+               '--output',root/'adaptation')
+    result=read(root/'01_dt/selection/frozen.json')
+    freeze(root/'selected_config.json',dict(dt=result['dt'],profile=profile,adaptation='fixed'))
+    if profile=='paper' and result['dt']!=read(Path('configs/study1.json'))['dt']:
+        sys.exit('Study I reference changed. Review configs/study1.json before continuing.')
 
 
 def main():
-    os.chdir(ROOT)
-    parser = argparse.ArgumentParser(description='CPSO · seleziona uno studio. Il profilo predefinito è smoke.')
-    sub = parser.add_subparsers(dest='study',required=True)
-    for name,title in [('dt','I · sensibilità e adattività'),('parallel','II · scalabilità CPU'),
-                       ('pso','III · confronto con dieci PSO')]:
-        p = sub.add_parser(name,help=title)
-        p.add_argument('profile',nargs='?',default='smoke',
-                       choices=['smoke','paper'] if name=='pso' else ['smoke','pilot','paper'])
+    parser=argparse.ArgumentParser(description=__doc__)
+    subs=parser.add_subparsers(dest='cmd',required=True)
+    profiles=['smoke','pilot','paper']
+    for name in ['dt','parallel','pso','analyze','plots','test','smoke']:
+        p=subs.add_parser(name)
+        if name in ['test','smoke']:
+            continue
+        if name in ['plots','analyze']:
+            p.add_argument('folder',type=Path)
+            continue
+        p.add_argument('stage',nargs='?',default='smoke',choices=profiles+(['select','estimate'] if name=='parallel' else []))
         if name=='parallel':
-            p.add_argument('--max-p',type=int,default=4,choices=[1,2,4,8,16,32,64])
-            p.add_argument('--dense',action='store_true')
-            p.add_argument('--plan',action='store_true')
-            p.add_argument('--bind',action='store_true')
-            p.add_argument('--schedule',choices=['dynamic','static'],default='dynamic')
+            p.add_argument('--profile',choices=profiles,default='pilot')
+            p.add_argument('--max-p',type=int,default=2)
+            p.add_argument('--schedule',choices=['static','dynamic'],default='dynamic')
+            p.add_argument('--chunk',type=int,default=1)
+            for flag in ['bind','dense','plan']:
+                p.add_argument('--'+flag,action='store_true')
         if name=='pso':
             p.add_argument('--suite',nargs='+',choices=['inverse','native','bbob','cec'])
-    sub.add_parser('plots',help='II · rigenera grafici da una campagna conclusa').add_argument('folder')
-    a = parser.parse_args()
-    if a.study=='plots':
-        run(PY,'study2/analyze.py',a.folder)
+    a=parser.parse_args()
+    if a.cmd in ('plots','analyze'):
+        if (a.folder/'manifest.json').exists():
+            module('study2.analyze',a.folder,*(['--plots-only'] if a.cmd=='plots' else []))
+        elif (a.folder/'01_dt').exists():
+            from python.plotting.dt import dt_figures
+            for key in ('selection','holdout'):
+                dt_figures(a.folder,json.loads((a.folder/'protocol.json').read_text()),key)
+        else:
+            from python.study3.run import replay
+            replay(a.folder)
         return
-    base = Path('results')/a.study/a.profile
-    if a.study=='parallel':
-        folder = base/(f'p{a.max_p}_{a.schedule}'+('_dense' if a.dense else '')+('_bind' if a.bind else ''))
-        cmd = [PY,'study2/run.py',a.profile,folder,'--max-p',str(a.max_p),'--schedule',a.schedule]
-        for flag in ['dense','bind','plan']:
-            if getattr(a,flag):
-                cmd.append('--'+flag)
+    if a.cmd=='parallel':
+        profile=a.profile if a.stage in ['select','estimate'] else a.stage
+        path=Path('results/parallel')/profile
+        args=['--max-p',a.max_p,'--schedule',a.schedule,'--chunk',a.chunk]+[
+            '--'+k for k in ['bind','dense','plan'] if getattr(a,k)]
         if a.plan:
-            run(*cmd)
+            module('study2.run',profile,path,*args)
             return
-        build(True)
-        run(*cmd)
-        run(PY,'study2/analyze.py',folder)
-        print('Figure:', folder/'plots')
+        if a.stage=='estimate':
+            from python.study2.estimate import estimate
+            return estimate(path)
+    build()
+    if a.cmd=='test':
+        run('ctest','--test-dir','build','--output-on-failure')
+        run(sys.executable,'-m','unittest','discover','-s','tests','-p','check*.py')
         return
-    build(False)
-    if a.study=='dt':
-        for stage in ['dt','figures']:
-            run(PY,'-m','publication_tools.publication',stage,'--profile',a.profile,'--output',base)
-        for stage in ['screen','ablation']:
-            run(PY,'-m','publication_tools.study3',stage,'--profile',
-                'smoke' if a.profile=='smoke' else 'pilot','--output',base/'adaptation')
-    else:
-        suites = a.suite or (['inverse','native'] if a.profile=='smoke' else ['inverse','native','bbob','cec'])
-        run(PY,'-m','publication_tools.study3_competition','paper','--profile',
-            'main' if a.profile=='paper' else 'smoke','--output',base,'--paper-suite',*suites)
-    print('Risultati:',base)
+    if a.cmd=='dt':
+        return dt(a.stage)
+    if a.cmd=='smoke':
+        dt('smoke')
+        path=Path('results/parallel/smoke')
+        with open('results/rk4.csv','w') as stream:
+            subprocess.run(['build/convergence'],stdout=stream,check=True)
+        module('study2.run','smoke',path,'--max-p',2)
+        module('study2.analyze',path)
+        module('study2.select',path)
+        module('study3.run','smoke','inverse','native')
+    if a.cmd=='parallel':
+        if a.stage=='select':
+            return module('study2.select',path)
+        with open('results/rk4.csv','w') as stream:
+            subprocess.run(['build/convergence'],stdout=stream,check=True)
+        module('study2.run',profile,path,*args)
+        module('study2.analyze',path)
+    if a.cmd=='pso':
+        suites=a.suite or (['inverse','native','bbob','cec'] if a.stage=='paper' else ['inverse','native'])
+        module('study3.run',a.stage,*suites)
 
 
 if __name__=='__main__':
-    try:
-        main()
-    except subprocess.CalledProcessError as error:
-        sys.exit(error.returncode)
-    except FileNotFoundError as error:
-        sys.exit(f'Comando o file mancante: {error.filename}. Consultare README.md.')
+    Path('results').mkdir(exist_ok=True)
+    with open('results/.lock','a') as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            main()
+        except BlockingIOError:
+            sys.exit('Another campaign is already running.')
+        except subprocess.CalledProcessError as e:
+            sys.exit(e.returncode)

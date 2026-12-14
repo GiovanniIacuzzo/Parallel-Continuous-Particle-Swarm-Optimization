@@ -195,11 +195,12 @@ int run_impl(
             throw std::invalid_argument("topology_rewiring_probability must lie in [0,1]");
         }
 
-        if (experiment_flags < 0 || experiment_flags > 31) {
+        if (experiment_flags < 0 || experiment_flags > (study ? 63 : 31)) {
             throw std::invalid_argument("Invalid experiment flags");
         }
         cpso::Config cpp_config;
         cpp_config.study = study;
+        cpp_config.fuse_evaluation = (experiment_flags & 32) != 0;
         cpp_config.apply_boundaries = (experiment_flags & 8) == 0;
         cpp_config.adaptive_recovery = (experiment_flags & 16) != 0;
         if (research_wall_seconds < 0.0 || !std::isfinite(research_wall_seconds))
@@ -474,8 +475,9 @@ extern "C" CPSO_API int cpso_run_synchronous_refined_study(
         ? static_cast<std::size_t>(config->population_size) : 0U;
     if (execution == nullptr || options == nullptr || batch_seconds == nullptr
         || (execution->algorithm_id != CPSO_ALGORITHM_SERIAL
-            && execution->algorithm_id != CPSO_ALGORITHM_PARTICLE_PARALLEL)
-        || flags < 0 || flags > 7 || !std::isfinite(options->seconds) || options->seconds < 0.0
+            && execution->algorithm_id != CPSO_ALGORITHM_PARTICLE_PARALLEL
+            && execution->algorithm_id != CPSO_ALGORITHM_MASTER_SLAVE)
+        || flags < 0 || (flags & ~39) != 0 || !std::isfinite(options->seconds) || options->seconds < 0.0
         || (options->seconds > 0.0 && options->schedule_iterations == 0U)
         || (callback != nullptr && options->seconds > 0.0)
         || refinement > 7U || ((refinement & 4U) != 0U && (refinement & 1U) == 0U)

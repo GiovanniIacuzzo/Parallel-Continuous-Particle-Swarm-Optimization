@@ -1,0 +1,7 @@
+{
+  "inverse":{"dimensions":[20,100],"seeds":20,"steps":512,"seconds":[1,5,15,30],"fe":12800},
+  "native":{"dimensions":[20,100],"instances":[601,602,603],"seeds":5,"fe":51200},
+  "bbob":{"dimension":40,"instances":[41,42,43,44,45],"fe":51200},
+  "cec":{"seeds":5,"fe":121600},
+  "practical_tie_log10":0.01, "targets":[0.01,0.0001,0.000001,0.00000001]
+}

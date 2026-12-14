@@ -191,8 +191,8 @@ template <typename BatchEvaluator>
     }
 
     const bool fused = config.fuse_evaluation;
-    if (fused && (!particle_pool || config.study))
-        throw std::invalid_argument("Fusion requires plain particle-parallel CPSO");
+    if (fused && (!particle_pool || (config.study && config.study->serial_objective)))
+        throw std::invalid_argument("Fusion requires particle workers and a native objective");
     auto* study = config.study;
     const auto start = study == nullptr ? Clock::now() : study->start;
     const auto elapsed = [&] {
@@ -407,6 +407,14 @@ template <typename BatchEvaluator>
             result.fused_seconds += std::chrono::duration<double>(
                 Clock::now() - propagation_start).count();
             for (double t : propagation_task_seconds) evaluation_timings.worker_seconds += t;
+            if (study) {
+                const double seconds = elapsed();
+                if (expired(seconds)) {
+                    study->discarded_evaluations = update_batch_size;
+                    break;
+                }
+                study->batch_seconds.push_back(seconds);
+            }
             result.function_evaluations += update_batch_size;
         } else {
             if (particle_pool != nullptr) {
