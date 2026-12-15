@@ -49,3 +49,20 @@ class Analysis(TestCase):
     def test_secondary_grid(self):
         self.assertEqual(points(dict(suite='graphs'),grid(32)),[1,2,4,8,16,32])
         self.assertEqual(points(dict(suite='strong'),grid(32)),grid(32))
+
+    def test_paper_d100(self):
+        plan = design('paper',32)
+        self.assertEqual({j['d'] for j in plan},{100})
+        self.assertEqual({j['n'] for j in plan if j['suite']=='strong'},{64,128,256,512})
+        self.assertEqual(len(plan),2820)
+        self.assertEqual(sum(1+3*len(points(j,grid(32),False)) for j in plan),42780)
+
+    def test_operating_points(self):
+        from python.study2.analyze import operating_points
+        with tempfile.TemporaryDirectory() as name:
+            folder=Path(name)
+            df=pd.DataFrame(dict(suite='strong',d=100,n=128,k=512,graph=0,
+                                 backend='fused',p=[32,24,28],seconds=[1.,1.06,1.04]))
+            operating_points(df,folder,0.05)
+            out=pd.read_csv(folder/'operating_points.csv')
+            self.assertEqual(list(out.p),[32,28,32])

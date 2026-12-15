@@ -55,7 +55,7 @@ public:
 #else
                     (void)i;
 #endif
-                    worker_loop();
+                    worker_loop(i);
                 });
 #if defined(__linux__) && defined(CPSO_STUDY2)
                 if (std::getenv("CPSO_BIND")) {
@@ -140,44 +140,62 @@ public:
         auto shared_function = std::make_shared<std::decay_t<Function>>(
             std::forward<Function>(function));
 
-        std::vector<std::future<void>> completions;
-        completions.reserve(task_count);
 #ifdef CPSO_STUDY2
         const bool fixed = std::getenv("CPSO_STATIC") != nullptr;
 #else
         constexpr bool fixed = false;
 #endif
-        for (std::size_t task = 0; task < task_count; ++task) {
-            completions.emplace_back(submit([shared_function, &next_index, count, chunk_size, task, task_count, fixed] {
-                auto apply = [&](std::size_t index) {
+        auto work = [shared_function, &next_index, count, chunk_size, task_count, fixed](std::size_t task) {
+            auto apply = [&](std::size_t index) {
 #ifdef CPSO_WORKER_STATS
-                    auto begin = std::chrono::steady_clock::now();
+                auto begin = std::chrono::steady_clock::now();
 #endif
-                    (*shared_function)(index);
+                (*shared_function)(index);
 #ifdef CPSO_WORKER_STATS
-                    auto& a = activity[worker_id];
-                    a.busy += std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count();
-                    ++a.items;
+                auto& a = activity[worker_id];
+                a.busy += std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count();
+                ++a.items;
 #endif
-                };
-                if (fixed) {
-                    const auto end = count * (task + 1U) / task_count;
-                    for (auto i = count * task / task_count; i < end; ++i)
-                        apply(i);
-                    return;
+            };
+            if (fixed) {
+                const auto end = count * (task + 1U) / task_count;
+                for (auto i = count * task / task_count; i < end; ++i)
+                    apply(i);
+                return;
+            }
+            while (true) {
+                const std::size_t first = next_index.fetch_add(chunk_size, std::memory_order_relaxed);
+                if (first >= count) {
+                    break;
                 }
-                while (true) {
-                    const std::size_t first = next_index.fetch_add(chunk_size, std::memory_order_relaxed);
-                    if (first >= count) {
-                        break;
-                    }
-                    const std::size_t length = std::min(chunk_size, count - first);
-                    for (std::size_t offset = 0U; offset < length; ++offset) {
-                        apply(first + offset);
-                    }
+                const std::size_t length = std::min(chunk_size, count - first);
+                for (std::size_t offset = 0U; offset < length; ++offset) {
+                    apply(first + offset);
                 }
-            }));
-        }
+            }
+        };
+#ifdef CPSO_BULK
+        // One publication per phase. Keep the callable and counter alive until
+        // every worker acknowledges this generation, including on exceptions.
+        std::unique_lock<std::mutex> serial(dispatch_mutex_);
+        std::unique_lock<std::mutex> lock(queue_mutex_);
+        phase_work_ = std::move(work);
+        failure_ = nullptr;
+        active_ = task_count;
+        remaining_ = workers_.size();
+        ++generation_;
+        lock.unlock();
+        condition_.notify_all();
+        lock.lock();
+        done_.wait(lock, [this] { return remaining_ == 0; });
+        auto first_exception = failure_;
+        phase_work_ = nullptr;
+        lock.unlock();
+#else
+        std::vector<std::future<void>> completions;
+        completions.reserve(task_count);
+        for (std::size_t task = 0; task < task_count; ++task)
+            completions.emplace_back(submit([work,task] { work(task); }));
 
         // Drain every task before propagating an exception so that references
         // captured by worker tasks remain valid until all workers have stopped.
@@ -191,6 +209,7 @@ public:
                 }
             }
         }
+#endif
 #ifdef CPSO_WORKER_STATS
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-phase).count();
         for (auto& a : activity) a.window += seconds;
@@ -201,6 +220,34 @@ public:
     }
 
 private:
+#ifdef CPSO_BULK
+    std::mutex dispatch_mutex_;
+    std::condition_variable done_;
+    std::function<void(std::size_t)> phase_work_;
+    std::exception_ptr failure_;
+    std::size_t generation_{0}, remaining_{0}, active_{0};
+
+    void worker_loop(std::size_t id) {
+        std::size_t seen = 0;
+        std::unique_lock<std::mutex> lock(queue_mutex_);
+        while (true) {
+            condition_.wait(lock, [&] { return stopping_ || seen != generation_; });
+            if (stopping_) return;
+            seen = generation_;
+            const bool active = id < active_;
+            lock.unlock();
+            std::exception_ptr error;
+            try {
+                if (active) phase_work_(id);
+            } catch (...) {
+                error = std::current_exception();
+            }
+            lock.lock();
+            if (error && !failure_) failure_ = error;
+            if (--remaining_ == 0) done_.notify_one();
+        }
+    }
+#else
     template <typename Function>
     auto submit(Function&& function) -> std::future<std::invoke_result_t<Function>> {
         using ReturnType = std::invoke_result_t<Function>;
@@ -218,7 +265,7 @@ private:
         return completion;
     }
 
-    void worker_loop() {
+    void worker_loop(std::size_t) {
         while (true) {
             std::function<void()> task;
             {
@@ -234,8 +281,11 @@ private:
         }
     }
 
+#endif
     std::vector<std::thread> workers_;
+#ifndef CPSO_BULK
     std::queue<std::function<void()>> tasks_;
+#endif
     std::mutex queue_mutex_;
     std::condition_variable condition_;
     bool stopping_{false};

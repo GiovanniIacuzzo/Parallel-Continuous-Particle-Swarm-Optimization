@@ -44,7 +44,7 @@ def select(root):
     cfg=m['config']
     nseeds=cfg['selection_seeds'] if full else (1 if tiny else 2)
     fe=cfg['selection_fe'] if full else 3200
-    d=6 if tiny else 30
+    d=6 if tiny else cfg["dimensions"][-1]
     prepare(out,dict(manifest=sha(root/'manifest.json'),summary=sha(root/'summary.csv'),
                      seeds=nseeds,fe=fe,dimension=d))
     ref=dict(dt=m['dt'],topology='global',coordinate=True,adaptation='fixed')

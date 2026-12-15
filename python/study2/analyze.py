@@ -128,6 +128,22 @@ def summarize(t,folder):
     return summary
 
 
+def operating_points(summary, folder, tolerance):
+    """Descriptive strong-scaling points. Do not select any Study III method here."""
+    rows = []
+    strong = summary.loc[summary.suite == 'strong']
+    for _, g in strong.groupby(['d','n','k','graph','backend']):
+        g = g.sort_values('p')
+        fastest = g.loc[g.seconds.idxmin()]
+        near = g[g.seconds <= fastest.seconds*(1+tolerance)].iloc[0]
+        for rule, row in [('fastest',fastest), ('fewest_within_tolerance',near),
+                          ('max_workers',g.iloc[-1])]:
+            rows.append(dict(rule=rule,tolerance=tolerance,
+                             slowdown_pct=100*(row.seconds/fastest.seconds-1),
+                             **row.to_dict()))
+    pd.DataFrame(rows).to_csv(folder/'operating_points.csv',index=False)
+
+
 def plots(t, summary, folder, m):
     """Study I typography, palette and pointwise confidence bands."""
     plt.rcParams.update({
@@ -156,20 +172,33 @@ def plots(t, summary, folder, m):
         plt.close(fig)
         print(path)
 
+    def worker_axis(ax, values):
+        # Actual grid, with its final observation at the right boundary.
+        values = sorted(set(map(int,values)))
+        if len(values) <= 1:
+            ax.set_xticks(values)
+            return
+        if not m['dense'] and all(v & (v-1) == 0 for v in values):
+            ax.set_xscale('log',base=2)
+        if len(values) <= 7:
+            ticks = values
+        else:
+            ticks = sorted({values[0],values[-1],*(v for v in values if v % 8 == 0)})
+        ax.set_xticks(ticks, [str(p) for p in ticks])
+        ax.set_xlim(values[0], values[-1])
+        ax.set_xlabel('Workers')
+
     def curve(ax, data, metric, label, index):
         g = data.sort_values('p')
         x = g.p.to_numpy()
         if not len(x):
             raise ValueError(f'Missing series: {label}, {metric}')
-        if not m['dense'] and all(int(v)&(int(v)-1)==0 for v in x):
-            ax.set_xscale('log',base=2)
         color = COLORS[index]
         ax.fill_between(x,g[metric+'_low'].to_numpy(),g[metric+'_high'].to_numpy(),
                         color=color,alpha=.12,linewidth=0)
-        ax.plot(x,g[metric],marker='os^D'[index],color=color,label=label)
-        if len(x)<=10:
-            ax.set_xticks(x, [str(int(p)) for p in x])
-        ax.set_xlabel('Workers')
+        ax.plot(x,g[metric],marker='os^D'[index],color=color,label=label,
+                clip_on=False,markersize=3.6,zorder=3)
+        worker_axis(ax,x)
         if metric=='efficiency':
             ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
 
@@ -194,6 +223,19 @@ def plots(t, summary, folder, m):
             axes[0].set_ylabel(r'Strong speedup $T_1/T_p$' if metric=='speedup' else 'Strong efficiency')
             save(fig,'01_strong_scaling',f'fig_strong_{metric}_D{d}',axes[0])
 
+        # Additional overview, alongside all original backend comparisons.
+        fig,axes = plt.subplots(1,2,figsize=(7.6,3.55),layout='constrained')
+        for ax,metric,title in zip(axes,['speedup','efficiency'],['Speedup','Efficiency']):
+            ideal(ax,metric=='speedup')
+            for i,(n,g) in enumerate(frame.query("suite=='strong' and backend=='fused'").groupby('n')):
+                curve(ax,g,metric,f'$N = {n}$',i)
+            ax.set_title(title)
+            ax.set_ylim(bottom=0)
+        axes[0].set_ylabel(r'$T_1/T_p$')
+        axes[1].set_ylabel(r'$T_1/(pT_p)$')
+        fig.suptitle(f'Fused  ·  Strong scaling  ·  D = {d}',fontsize=10,fontweight='normal')
+        save(fig,'01_strong_scaling',f'fig_fused_D{d}',axes[0])
+
         for suite in sorted(x for x in frame.suite.unique() if x.startswith('weak')):
             fig,axes = plt.subplots(1,2,figsize=(7.4,3.2),layout='constrained')
             for i,b in enumerate(BACKENDS):
@@ -215,7 +257,8 @@ def plots(t, summary, folder, m):
             ax.grid(False)
             im = ax.imshow(grid,aspect='auto',origin='lower',cmap='viridis',
                            vmin=0,vmax=max(1,cost.efficiency.max()))
-            ax.set_xticks(np.arange(len(ps))[::step],grid.columns[::step])
+            tick_idx = sorted({*range(0,len(ps),step),len(ps)-1})
+            ax.set_xticks(tick_idx,grid.columns[tick_idx])
             ax.set_yticks(range(len(grid)),grid.index)
             ax.set(title=label,ylabel='RK4 steps')
             if len(ps)<=10:
@@ -239,7 +282,8 @@ def plots(t, summary, folder, m):
                 ax.set(title=label,xlabel='Workers',ylim=(0,1.01))
                 ax.yaxis.set_major_formatter(PercentFormatter(1,decimals=0))
                 if len(shares)>10:
-                    ax.set_xticks(range(0,len(shares),step),shares.index[::step])
+                    ix = sorted({*range(0,len(shares),step),len(shares)-1})
+                    ax.set_xticks(ix,shares.index[ix])
             axes[0].set_ylabel('Mean share of wall time')
             save(fig,'04_profiling',f'fig_phases_D{d}_K{k}',axes[0],3)
 
@@ -268,7 +312,8 @@ def plots(t, summary, folder, m):
             fig,ax=plt.subplots(figsize=(5,3))
             for i,b in enumerate(BACKENDS):
                 g=r[r.backend==b].groupby('p').balance.mean()
-                ax.plot(g.index,g.values,'o-',label=LABELS[i],color=COLORS[i])
+                ax.plot(g.index,g.values,'o-',label=LABELS[i],color=COLORS[i],clip_on=False)
+                worker_axis(ax,g.index)
             ax.set(ylim=(0,1.05),xlabel='Workers',ylabel='Mean / maximum busy time')
             save(fig,'06_balance',f'fig_balance_D{d}_K{k}',ax)
         for metric,label in [('overhead','Overhead (s)'),('karp_flatt','Karp–Flatt fraction'),
@@ -293,9 +338,10 @@ if __name__ == '__main__':
         data = pd.read_csv(folder/'paired.csv')
         summary = pd.read_csv(folder/'summary.csv')
         workers = sorted(summary.p.unique())
-        manifest = dict(dense=workers==list(range(1,max(workers)+1)))
+        manifest = json.loads((folder/'manifest.json').read_text()) if (folder/'manifest.json').exists() else dict(dense=workers==list(range(1,max(workers)+1)))
     else:
         manifest = json.loads((folder/'manifest.json').read_text())
         data = collect(folder,manifest)
         summary = summarize(data,folder)
+    operating_points(summary,folder,manifest.get('config',{}).get('tolerance',0.05))
     plots(data,summary,folder,manifest)

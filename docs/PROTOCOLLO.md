@@ -10,14 +10,14 @@ Il piano misura su CPU la diffusione inversa con avanzamento RK4. Il confronto i
 
 | Serie | Piano paper |
 |---|---|
-| Strong | D 30 e 100, N 64, 128, 256, 512, K 512 |
+| Strong | D 100, N 64, 128, 256, 512, K 512 |
 | Weak | N = 8p e N = 32p, K 512 |
 | Granularità | N 64, K 16, 64, 256, 512, 1024, 2048 |
 | Profilazione | N 64, K 16 e 512, tempi strumentati |
 | Grafi | N 64, K 512, otto grafi inclusi due gradi casuali |
 | Conferma lunga | Global, N 64, K 512, 511 iterazioni |
 
-Sono previste 127 iterazioni nelle serie ordinarie e 30 semi ripetuti in due sessioni sequenziali. Le sessioni condividono i semi, quindi si aggregano entro seme prima del bootstrap. Le curve principali usano p = 1, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32. Profilazione, grafi e conferma usano le potenze di due più l'estremo richiesto. `--dense` attiva tutti gli interi. Per 32 worker la griglia standard produce 5.640 blocchi e 85.560 misure, senza contare riscaldamenti e selezione. Il pilot usa 5 semi, una sessione, D 100, 31 iterazioni e un sottoinsieme dei carichi.
+Sono previste 127 iterazioni nelle serie ordinarie e 30 semi ripetuti in due sessioni sequenziali. Le sessioni condividono i semi, quindi si aggregano entro seme prima del bootstrap. Le curve principali usano p = 1, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32. Profilazione, grafi e conferma usano le potenze di due più l'estremo richiesto. `--dense` attiva tutti gli interi. Per 32 worker la griglia standard produce 2.820 blocchi e 42.780 misure, senza contare riscaldamenti e selezione. Il pilot usa 5 semi, una sessione, D 100, 31 iterazioni e un sottoinsieme dei carichi.
 
 La directory di ciascun profilo contiene `manifest.json`, un JSON per blocco e i CSV generati soltanto dopo i controlli di completezza.
 
@@ -38,7 +38,7 @@ La scelta è sequenziale e viene effettuata con prove aggiuntive distinte dalla 
 5. Con la ricetta ottenuta confrontare Master–Slave, Particle-Parallel e Fused su tutta la griglia p. Verificare identità dei migliori ai checkpoint FE. Tra le opzioni entro il 5% del miglior tempo medio geometrico scegliere il minor p e poi il minor tempo.
 6. Sul backend e p fissati confrontare static con dynamic e chunk 1, 2, 4, 8. Applicare di nuovo il controllo di invarianza.
 
-I primi quattro passaggi del paper usano 6.400 FE, cinque semi per fase e D 30 su diffusione K 64 e tre funzioni ruotate di sviluppo. Si minimizza il rango medio per coppia problema/seme. Le ultime due fasi usano diffusione D 30, K 512 e 3.200 FE. La selezione è condizionata ai candidati esplorati, non dimostra ottimalità globale. Per i casi a funzione scalare cambia soltanto la modalità esecutiva. Per un controllo dei risultati leggere `selection/development.csv`, i candidati numerati, `best_cpso.json` e `seal.json`. Il programma controlla profilo, provenienza e impronte prima di passare a III.
+I primi quattro passaggi del paper usano 6.400 FE, cinque semi per fase e D 100 su diffusione K 64 e tre funzioni ruotate di sviluppo. Si minimizza il rango medio per coppia problema/seme. Le ultime due fasi usano diffusione D 100, K 512 e 3.200 FE. La selezione è condizionata ai candidati esplorati, non dimostra ottimalità globale. Per i casi a funzione scalare cambia soltanto la modalità esecutiva. Per un controllo dei risultati leggere `selection/development.csv`, i candidati numerati, `best_cpso.json` e `seal.json`. Il programma controlla profilo, provenienza e impronte prima di passare a III.
 
 ## Studio III
 

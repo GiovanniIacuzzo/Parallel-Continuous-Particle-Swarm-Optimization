@@ -19,5 +19,8 @@ int main() {
     try { pool.parallel_for(100,[](std::size_t i) { if(i==7) throw std::runtime_error("sentinel"); }); }
     catch(const std::runtime_error&) { caught=true; }
     assert(caught);
+    std::atomic<unsigned> recovered{0};
+    pool.parallel_for(37,[&](std::size_t){ ++recovered; });
+    assert(recovered == 37);
     std::cout<<"Thread pool: every index once, nondivisible work, exception propagation PASS\n";
 }

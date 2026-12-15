@@ -1,5 +1,7 @@
 # Parallel Continuous Particle Swarm Optimization
 
+Per la nuova campagna a D = 100 leggere [Studio II sul Mac e sulla VM](docs/STUDIO_II_D100.md).
+
 Tre studi riproducibili su CPU, da un unico punto di ingresso. Il percorso principale usa macOS per lo sviluppo e Linux per le misure a 32 core. Versione derivata da [86963f5](https://github.com/GiovanniIacuzzo/Parallel-Continuous-Particle-Swarm-Optimization/commit/86963f580444b1331019747c9f1f9af598f4bf69).
 
 ## Primo avvio sul Mac

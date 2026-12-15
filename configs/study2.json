@@ -3,7 +3,7 @@
   "strong": [64,128,256,512],
   "weak_per_worker": [8,32],
   "cost": [16,64,256,512,1024,2048],
-  "dimensions": [30,100],
+  "dimensions": [100],
   "paper_seeds":30, "sessions":2, "iterations":127,
   "chunks":[1,2,4,8], "tolerance":0.05, "population":[64,100,128],
   "selection_fe":6400, "selection_seeds":5,
