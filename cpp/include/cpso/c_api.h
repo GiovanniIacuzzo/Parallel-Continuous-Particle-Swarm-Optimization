@@ -209,7 +209,8 @@ CPSO_API int cpso_run_synchronous_batched_study(
     CpsoObjectiveCallback, CpsoSynchronousStudy*, CpsoCResult*, double*,
     double*, uint64_t*, double* batch_seconds, size_t, char*, size_t, size_t update_batch_size);
 
-// Refinement mask: bit 0 local search, bit 1 partial restart, bit 2 quadratic probe
+// Refinement mask: bit 0 local search, bit 1 partial restart, bit 2 quadratic probe,
+// bit 3 adaptive hybrid (requires bits 0..2, uses the same six counters)
 // (requires bit 0). Counts: local trials, local improvements, restarted particles,
 // restart improvements, followed by quadratic trials and improvements if bit 2 is set.
 CPSO_API int cpso_run_synchronous_refined_study(

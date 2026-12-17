@@ -621,7 +621,7 @@ def run_synchronous_study(
     work_iterations: int = 0, objective: Callable | None = None,
     update_batch_size: int = 0,
     local_search: bool = False, partial_restart: bool = False,
-    quadratic_local: bool = False, backend: str = "particle",
+    quadratic_local: bool = False, backend: str = "particle", adaptive_refinement: bool = False,
 ) -> tuple[CpsoResult, dict]:
     """Run the synchronous competition and retain completed-batch timestamps."""
     if not math.isfinite(seconds) or seconds < 0.0 or schedule_iterations < 0:
@@ -635,6 +635,10 @@ def run_synchronous_study(
     if quadratic_local and not local_search:
         raise ValueError("Quadratic probes require local search")
     refinement = int(local_search) | (int(partial_restart) << 1) | (int(quadratic_local) << 2)
+    if adaptive_refinement:
+        if refinement != 7:
+            raise ValueError("Adaptive refinement requires local, quadratic and restart controls")
+        refinement |= 8
     if refinement:
         update_batch_size = update_batch_size or config.population_size
         if update_batch_size < 4 or any((adapt_step, recovery, discrete)):

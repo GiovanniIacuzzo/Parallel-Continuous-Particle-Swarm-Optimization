@@ -44,19 +44,74 @@ struct Refinement {
     std::size_t next_axis{};
     std::size_t last_progress{};
     std::size_t last_restart{};
+    // Only the opt-in hybrid uses these controls. One decision per sweep,
+    // before any worker sees the new batch.
+    double previous = std::numeric_limits<double>::infinity();
+    bool intensify{}, collapsed{};
+    std::vector<double> direction;
+    double line_radius{0.02};
+
+    void control(Config& active, const std::vector<Particle>& particles,
+                 double incumbent, double reference, std::size_t sweep) {
+        double variance = 0.0;
+        for (std::size_t j = 0; j < radius.size(); ++j) {
+            double sum = 0.0, sum2 = 0.0;
+            const double lo = active.lower_bounds[j];
+            for (const auto& p : particles) {
+                const double x = (p.position[j] - lo) / (active.upper_bounds[j] - lo);
+                sum += x;
+                sum2 += x * x;
+            }
+            const double n = static_cast<double>(particles.size());
+            variance += std::max(0.0, sum2 / n - (sum / n) * (sum / n));
+        }
+        const double spread = std::sqrt(variance / static_cast<double>(radius.size()));
+        const double progress = std::isfinite(previous)
+            ? (previous - incumbent) / std::max(std::abs(previous), 1e-14) : 1.0;
+        previous = incumbent;
+        collapsed = spread < 0.025;
+        intensify = sweep >= 2 && (progress < 0.01 || collapsed);
+        if (sweep > 0) {
+            const double factor = progress < 0.01 ? (collapsed ? 1.25 : 1.10) : 0.90;
+            active.dt = std::clamp(active.dt * factor, 0.75 * reference, 2.0 * reference);
+        }
+        if (intensify) {
+            auto& study = *active.study;
+            ++study.triggers;
+            study.mean_trigger_dispersion += (spread - study.mean_trigger_dispersion)
+                / static_cast<double>(study.triggers);
+        }
+    }
+
+    // Secant through two personal bests, scaled to the search box.
+    void secant(const Config& cfg, const Particle& a, const Particle& b) {
+        direction.resize(radius.size());
+        double norm = 0.0;
+        for (std::size_t j = 0; j < radius.size(); ++j) {
+            const double width = cfg.upper_bounds[j] - cfg.lower_bounds[j];
+            direction[j] = a.personal_best[j] - b.personal_best[j];
+            norm = std::max(norm, std::abs(direction[j]) / width);
+        }
+        if (norm < 1e-14) direction.clear();
+        else for (auto& x : direction) x *= line_radius / norm;
+    }
 
     Refinement(std::size_t batch, std::size_t dimension, std::size_t population)
         : trials(batch), radius(dimension, 0.02), personal_progress(population) {
         available.reserve(batch);
     }
 
-    void plan(const SynchronousStudy& study, const std::vector<Particle>& particles,
+    void plan(const Config& cfg, const SynchronousStudy& study, const std::vector<Particle>& particles,
               std::size_t best, std::size_t first, std::size_t batch, std::size_t sweep_batches) {
         std::fill(trials.begin(), trials.end(), RefinementTrial{});
         const auto stalled = batch - last_progress;
-        const bool local = study.local_search && batch >= 10U * sweep_batches
+        const bool hybrid = study.adaptive_refinement;
+        const bool local = hybrid ? batch >= 2U * sweep_batches && (intensify || batch % 4U == 0U)
+            : study.local_search && batch >= 10U * sweep_batches
             && (stalled >= 6U * sweep_batches || batch % (2U * sweep_batches) == 0U);
-        const bool restart = study.partial_restart && batch >= 16U * sweep_batches
+        const bool restart = hybrid ? stalled >= (collapsed ? 2U : 8U) * sweep_batches
+            && batch - last_restart >= 2U * sweep_batches
+            : study.partial_restart && batch >= 16U * sweep_batches
             && batch - last_restart >= 8U * sweep_batches;
         if (!local && !restart && !quadratic_pending) return;
 
@@ -73,7 +128,15 @@ struct Refinement {
         std::size_t used = 0;
         if (local) {
             const auto pairs = (available.size() - (quadratic_pending && !available.empty())) / 2U;
-            const auto axes = std::min({radius.size(), std::size_t{4}, pairs});
+            if (hybrid && intensify && pairs > 1U) {
+                secant(cfg, particles[best], particles[first + available.front()]);
+                if (!direction.empty()) {
+                    trials[available[used++]] = {TrialKind::Local, radius.size(), -1.0};
+                    trials[available[used++]] = {TrialKind::Local, radius.size(), 1.0};
+                }
+            }
+            const std::size_t cap = hybrid && intensify ? 8U : 4U;
+            const auto axes = std::min({radius.size(), cap, pairs - used / 2U});
             for (std::size_t k = 0; k < axes; ++k) {
                 const auto axis = next_axis;
                 next_axis = (next_axis + 1U) % radius.size();
@@ -89,9 +152,10 @@ struct Refinement {
             const auto limit = std::max(std::size_t{1}, trials.size() / 10U);
             const auto weak_end = (available.size() + 1U) / 2U;
             std::size_t count = 0;
-            for (; used < weak_end && count < limit; ++used) {
+            const auto end = hybrid ? available.size() : weak_end;
+            for (; used < end && count < limit; ++used) {
                 const auto slot = available[used];
-                if (batch - personal_progress[first + slot] < 16U * sweep_batches) continue;
+                if (batch - personal_progress[first + slot] < (hybrid ? 4U : 16U) * sweep_batches) continue;
                 trials[slot] = {
                     count % 2U == 0U ? TrialKind::RestartGlobal : TrialKind::RestartNearLeader
                 };
@@ -109,11 +173,18 @@ struct Refinement {
         double best_prediction = config.study->quadratic_local
             ? std::min(incumbent, *std::min_element(values.begin(), values.end())) - incumbent
             : 0.0;
+        const bool hybrid = config.study->adaptive_refinement;
+        if (hybrid) quadratic_point = leader;
         for (std::size_t k = 0; k + 1U < available.size(); k += 2U) {
             const auto first = available[k];
             const auto second = available[k + 1U];
             if (trials[first].kind != TrialKind::Local) break;
             const auto axis = trials[first].axis;
+            if (axis == radius.size()) {
+                const bool better = std::min(values[first], values[second]) < incumbent;
+                line_radius = std::clamp(line_radius * (better ? 1.25 : 0.7), 1e-10, 0.1);
+                continue;
+            }
             auto& step = radius[axis];
             if (config.study->quadratic_local) {
                 // Fit changes from the old leader in normalized coordinates -1, 0, +1.
@@ -126,10 +197,19 @@ struct Refinement {
                     const auto plus = values[second] - incumbent;
                     const auto curvature = 0.5 * minus + 0.5 * plus;
                     const auto slope = 0.5 * plus - 0.5 * minus;
-                    if (std::isfinite(curvature) && curvature > 0.0) {
+                    const double floor = hybrid ? 32 * std::numeric_limits<double>::epsilon()
+                        * std::max(std::abs(incumbent), 1e-30) : 0.0;
+                    if (std::isfinite(curvature) && curvature > floor) {
                         const auto fraction = -0.5 * slope / curvature;
                         const auto predicted_change = 0.5 * slope * fraction;
-                        if (std::abs(fraction) >= 0.05 && std::abs(fraction) <= 0.90
+                        // Assemble one diagonal-model proposal. Its actual evaluation
+                        // consumes a slot of the next batch; predictions never update fitness.
+                        if (hybrid && std::isfinite(fraction) && predicted_change < 0.0) {
+                            quadratic_point[axis] = std::clamp(leader[axis]
+                                + std::clamp(fraction, -1.0, 1.0) * distance,
+                                config.lower_bounds[axis], config.upper_bounds[axis]);
+                            quadratic_pending |= quadratic_point[axis] != leader[axis];
+                        } else if (!hybrid && std::abs(fraction) >= 0.05 && std::abs(fraction) <= 0.90
                             && std::isfinite(predicted_change) && predicted_change < best_prediction) {
                             best_prediction = predicted_change;
                             quadratic_point = leader;
@@ -288,7 +368,8 @@ template <typename BatchEvaluator>
     }
     const bool adapting = study != nullptr && (study->adaptive_step || study->recovery);
     std::optional<Config> step_config;
-    if (adapting) step_config = config;
+    const bool hybrid = study && study->adaptive_refinement;
+    if (adapting || hybrid) step_config = config;
     std::size_t stagnant_generations = 0;
     std::vector<unsigned char> restart(study != nullptr && study->recovery ? population_size : 0, 0);
     std::vector<double> radius(adapting ? dimension : 0, 0.0);
@@ -299,7 +380,10 @@ template <typename BatchEvaluator>
         if (study != nullptr && expired(elapsed())) break;
         const auto first_particle = (iteration % batches_per_sweep) * update_batch_size;
         if (refinement) {
-            refinement->plan(*study, particles, best_index, first_particle, iteration, batches_per_sweep);
+            if (hybrid && first_particle == 0U)
+                refinement->control(*step_config, particles, result.best_value, config.dt,
+                                    iteration / batches_per_sweep);
+            refinement->plan(config, *study, particles, best_index, first_particle, iteration, batches_per_sweep);
         }
         std::size_t restart_count = 0;
         if (adapting && stagnant_generations >= 12U) {
@@ -342,8 +426,15 @@ template <typename BatchEvaluator>
         std::vector<double> global_best_snapshot;
         std::vector<std::vector<double>> local_snapshot;
         const auto social_start = Clock::now();
+        std::vector<std::size_t> leaders;
         if (config.topology == TopologyKind::GlobalBest) {
             global_best_snapshot = particles[best_index].personal_best;
+        } else if (hybrid) {
+            // Frozen personal bests remain immutable until the batch joins.
+            std::vector<double> fitness;
+            fitness.reserve(population_size);
+            for (const auto& particle : particles) fitness.push_back(particle.personal_best_value);
+            leaders = topology.select_local_leaders(fitness);
         } else {
             local_snapshot = local_social_snapshot(particles, topology);
         }
@@ -356,7 +447,7 @@ template <typename BatchEvaluator>
             const std::size_t i = first_particle + slot;
             const auto task_start = task_clock();
             const std::vector<double>& attractor = config.topology == TopologyKind::GlobalBest
-                ? global_best_snapshot : local_snapshot[i];
+                ? global_best_snapshot : (hybrid ? particles[leaders[i]].personal_best : local_snapshot[i]);
             const auto trial = refinement ? refinement->trials[slot] : RefinementTrial{};
             if (trial.kind != TrialKind::Swarm) {
                 const auto& leader = particles[best_index].personal_best;
@@ -365,6 +456,10 @@ template <typename BatchEvaluator>
                 std::fill(pending_velocities[slot].begin(), pending_velocities[slot].end(), 0.0);
                 if (trial.kind == TrialKind::Quadratic) {
                     position = refinement->quadratic_point;
+                } else if (trial.kind == TrialKind::Local && trial.axis == dimension) {
+                    for (std::size_t j = 0; j < dimension; ++j)
+                        position[j] = std::clamp(leader[j] + trial.sign * refinement->direction[j],
+                                                 config.lower_bounds[j], config.upper_bounds[j]);
                 } else if (trial.kind == TrialKind::Local) {
                     const auto j = trial.axis;
                     const auto width = config.upper_bounds[j] - config.lower_bounds[j];
@@ -389,7 +484,7 @@ template <typename BatchEvaluator>
                 }
             } else {
                 propagate_particle(
-                    particles[i], attractor, adapting ? *step_config : config, iteration,
+                    particles[i], attractor, step_config ? *step_config : config, iteration,
                     pending_positions[slot], pending_velocities[slot]);
             }
             propagation_task_seconds[slot] =

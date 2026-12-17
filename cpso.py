@@ -66,6 +66,7 @@ def main():
             for flag in ['bind','dense','plan']:
                 p.add_argument('--'+flag,action='store_true')
         if name=='pso':
+            p.add_argument('--hybrid512', choices=['fixed','select','selected'])
             p.add_argument('--suite',nargs='+',choices=['inverse','native','bbob','cec'])
     a=parser.parse_args()
     if a.cmd in ('plots','analyze'):
@@ -115,6 +116,10 @@ def main():
         module('study2.analyze',path)
     if a.cmd=='pso':
         suites=a.suite or (['inverse','native','bbob','cec'] if a.stage=='paper' else ['inverse','native'])
+        if a.hybrid512:
+            if a.hybrid512 == 'select' and (a.stage != 'paper' or a.suite):
+                parser.error('Use pso paper --hybrid512 select without --suite')
+            return module('study3.hybrid512',a.stage,a.hybrid512,*suites)
         module('study3.run',a.stage,*suites)
 
 

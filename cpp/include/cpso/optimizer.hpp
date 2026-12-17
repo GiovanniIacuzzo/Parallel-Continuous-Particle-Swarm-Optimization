@@ -34,6 +34,7 @@ struct SynchronousStudy {
     bool local_search{};
     bool partial_restart{};
     bool quadratic_local{};
+    bool adaptive_refinement{};
     std::array<std::uint64_t, 6> refinement_counts{};
     std::vector<double> batch_seconds;
     std::uint64_t discarded_evaluations{};

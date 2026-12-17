@@ -166,7 +166,8 @@ def _cpso(key, settings, bounds, budget, work, schedule, seconds, objective):
         (budget - population) // batch, recipe["dt"], recipe["topology"], population,
     )
     config = replace(config, lower_bounds=bounds[0], upper_bounds=bounds[1])
-    adapt_step, recovery = ADAPTATIONS[recipe["adaptation"]]
+    hybrid = recipe["adaptation"] == "hybrid512"
+    adapt_step, recovery = (False, False) if hybrid else ADAPTATIONS[recipe["adaptation"]]
     result, details = run_synchronous_study(
         config, key["function"], workers=settings["workers"], graph_seed=key["seed"],
         coordinate=recipe["coordinate"], discrete=settings.get("discrete", False),
@@ -174,7 +175,7 @@ def _cpso(key, settings, bounds, budget, work, schedule, seconds, objective):
         schedule_iterations=schedule * (population // batch), work_iterations=work,
         objective=objective, update_batch_size=batch if batch < population else 0,
         local_search=recipe.get("local_search", False), partial_restart=recipe.get("partial_restart", False),
-        quadratic_local=recipe.get("quadratic_local", False),
+        adaptive_refinement=hybrid, quadratic_local=recipe.get("quadratic_local", False),
         backend=settings.get("backend","particle") if objective is None else "particle",
     )
     timestamps = details.pop("batch_seconds")

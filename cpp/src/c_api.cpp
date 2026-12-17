@@ -480,7 +480,7 @@ extern "C" CPSO_API int cpso_run_synchronous_refined_study(
         || flags < 0 || (flags & ~39) != 0 || !std::isfinite(options->seconds) || options->seconds < 0.0
         || (options->seconds > 0.0 && options->schedule_iterations == 0U)
         || (callback != nullptr && options->seconds > 0.0)
-        || refinement > 7U || ((refinement & 4U) != 0U && (refinement & 1U) == 0U)
+        || (refinement > 7U && refinement != 15U) || ((refinement & 4U) != 0U && (refinement & 1U) == 0U)
         || (refinement != 0U && (counts == nullptr || (flags & 1) != 0
             || options->adapt_step != 0 || options->recovery != 0 || update_batch_size < 4U))
         || (update_batch_size != 0U && (population_size == 0U
@@ -501,6 +501,7 @@ extern "C" CPSO_API int cpso_run_synchronous_refined_study(
     study.serial_objective = callback != nullptr;
     study.local_search = (refinement & 1U) != 0U;
     study.partial_restart = (refinement & 2U) != 0U;
+    study.adaptive_refinement = (refinement & 8U) != 0U;
     study.quadratic_local = (refinement & 4U) != 0U;
     const auto status = run_impl(config, execution, result, position, history, fe, capacity,
                                  error, error_capacity, callback, nullptr, flags, graph_seed,
